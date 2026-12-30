@@ -1,16 +1,10 @@
 # Orchestro Mesh
 
-Private trusted inference mesh and capability market, with orchestrater (Orchestro)
+Route inference requests from one OpenAI-compatible endpoint to a small group of trusted GPU and CPU workers. The scheduler chooses a worker for each request using its available models, load and trust policy.
 
-Orchestro Mesh gives a small trusted group one local OpenAI-compatible endpoint while coordinating multiple private GPU/CPU nodes behind it. The project is intentionally **request-level federation first**, not premature distributed tensor parallelism over residential internet.
+[Setup](#quick-start) · [Safety defaults](#safety-defaults) · [Authentication](#auth) · [Dashboard](#dashboard) · [Known limits](#known-limits) · [Architecture](docs/architecture.md) · [Security](docs/security.md)
 
-## Design thesis
-
-- Remote machines provide inference horsepower, not execution authority.
-- Tool execution, file mutation, git writes, Kubernetes access, secrets, and repo authority stay local unless explicitly allowed.
-- Every node advertises a capability-market entry: hardware, backends, loaded models, task tags, trust policy, current load, and optional benchmark measurements.
-- The scheduler routes jobs by task fit, trust fit, warm model state, queue depth, and observed/expected token throughput.
-- Benchmarking is supported but optional; market entries can start with expected `tok/s` and then improve as real samples are collected.
+Start with one worker and a non-sensitive prompt. Check which node handled it, whether the response completed and how the dashboard accounts for the request. Confirm trust and authentication settings before adding another operator’s hardware.
 
 ## Current scaffold
 
@@ -25,41 +19,6 @@ This initial repo includes:
 - Redaction helpers for obvious secrets.
 - Example YAML configuration.
 - Pytest coverage for policy, scheduler, redaction, and storage.
-
-## Quick start
-
-```bash
-python -m venv .venv
-. .venv/bin/activate
-pip install -e '.[dev]'
-cp config/mesh.example.yaml mesh.yaml
-pytest
-orchestro-mesh nodes --config mesh.yaml
-orchestro-mesh route "write a small Rust parser" --config mesh.yaml --task coding
-uvicorn orchestro_mesh.gateway:app --host 127.0.0.1 --port 8765
-```
-
-Point OpenAI-compatible clients at:
-
-```text
-http://127.0.0.1:8765/v1
-```
-
-## Capability market benchmark fields
-
-Each model advertises a `benchmark` profile:
-
-```yaml
-benchmark:
-  expected_prompt_tps: 500.0
-  expected_decode_tps: 45.0
-  expected_end_to_end_tps: 38.0
-  expected_tool_output_tps: 22.0
-  confidence: 0.4
-  samples: []
-```
-
-`expected_tool_output_tps` is the scheduler's estimate for tool-planning / tool-output-heavy tasks. Real benchmark samples can later populate `samples` with `prompt_tps`, `decode_tps`, `end_to_end_tps`, and `tool_roundtrip_tps`.
 
 ## Safety defaults
 
@@ -85,6 +44,54 @@ Gateway and worker endpoints accept a bearer token. Configure one of:
 Environment overrides: `ORCHESTRO_MESH_TOKEN`, `ORCHESTRO_MESH_WORKER_TOKEN`, `ORCHESTRO_MESH_REDACTION_MODE` (`off`/`log`/`block`), `ORCHESTRO_MESH_STORE_PATH`.
 
 If no token is configured the gateway runs open and logs a warning — intended only for local development.
+
+## Quick start
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+pip install -e '.[dev]'
+cp config/mesh.example.yaml mesh.yaml
+pytest
+orchestro-mesh nodes --config mesh.yaml
+orchestro-mesh route "write a small Rust parser" --config mesh.yaml --task coding
+uvicorn orchestro_mesh.gateway:app --host 127.0.0.1 --port 8765
+```
+
+Point OpenAI-compatible clients at:
+
+```text
+http://127.0.0.1:8765/v1
+```
+
+## Known limits
+
+- The rate limiter and `current_jobs` counter are per-process. A multi-replica deployment needs an external backing store (Redis, Postgres) before either is trustworthy.
+- The ledger is SQLite-backed; concurrent writers depend on WAL + `BEGIN IMMEDIATE` semantics. Fine for a single gateway, not for horizontal scale.
+
+## Design thesis
+
+- Remote machines provide inference horsepower, not execution authority.
+- Tool execution, file mutation, git writes, Kubernetes access, secrets, and repo authority stay local unless explicitly allowed.
+- Every node advertises a capability-market entry: hardware, backends, loaded models, task tags, trust policy, current load, and optional benchmark measurements.
+- The scheduler routes jobs by task fit, trust fit, warm model state, queue depth, and observed/expected token throughput.
+- Benchmarking is supported but optional; market entries can start with expected `tok/s` and then improve as real samples are collected.
+
+## Capability market benchmark fields
+
+Each model advertises a `benchmark` profile:
+
+```yaml
+benchmark:
+  expected_prompt_tps: 500.0
+  expected_decode_tps: 45.0
+  expected_end_to_end_tps: 38.0
+  expected_tool_output_tps: 22.0
+  confidence: 0.4
+  samples: []
+```
+
+`expected_tool_output_tps` is the scheduler's estimate for tool-planning / tool-output-heavy tasks. Real benchmark samples can later populate `samples` with `prompt_tps`, `decode_tps`, `end_to_end_tps`, and `tool_roundtrip_tps`.
 
 ## Liveness and retry
 
@@ -122,10 +129,6 @@ The companion Orchestro repo (`orchestro/src/orchestro/backends/mesh.py` + `mesh
 
 `GET /dashboard` serves a server-rendered HTML status page: nodes (status, in-flight jobs, heartbeat age, stale-flag), models advertised per node, recent jobs, per-requester usage vs quota, and recent feedback ratings. Auto-refreshes every 5s. Auth accepts either `Authorization: Bearer <token>` or HTTP Basic (any username, token as password) so browsers can prompt without bearer wrangling. In `mesh_token` mode the Basic username becomes the requester identity.
 
-## Cross-repo CI
-
-`.github/workflows/e2e.yml` checks out both `snapetech/orchestro-mesh` and `snapetech/orchestro`, installs them, and runs `tests/e2e/test_cross_repo.py` — which boots a real uvicorn gateway on a free port and drives it with a real `MeshBackend`. This catches contract drift between the two repos.
-
 ## Worker robustness
 
 - Drain mode: `POST /drain` flips status to `DRAINING`, the lifespan shutdown waits up to `shutdown_grace_s` for in-flight jobs to complete; `POST /resume` clears it.
@@ -133,10 +136,9 @@ The companion Orchestro repo (`orchestro/src/orchestro/backends/mesh.py` + `mesh
 - Heartbeat applies capped exponential backoff on failure.
 - `/infer` re-runs the policy check defensively, even when the gateway has already approved the request.
 
-## Known limits
+## Cross-repo CI
 
-- The rate limiter and `current_jobs` counter are per-process. A multi-replica deployment needs an external backing store (Redis, Postgres) before either is trustworthy.
-- The ledger is SQLite-backed; concurrent writers depend on WAL + `BEGIN IMMEDIATE` semantics. Fine for a single gateway, not for horizontal scale.
+`.github/workflows/e2e.yml` checks out both `snapetech/orchestro-mesh` and `snapetech/orchestro`, installs them, and runs `tests/e2e/test_cross_repo.py` — which boots a real uvicorn gateway on a free port and drives it with a real `MeshBackend`. This catches contract drift between the two repos.
 
 ## Repo status
 
