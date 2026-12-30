@@ -49,6 +49,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: check-e2e-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}-${{ github.event.action == 'edited' && 'metadata' || 'code' }}-${{ inputs.action_tag || 'ci' }}-${{ inputs.runner_pool_tag || 'auto' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+
 jobs:
   dispatch-owner-pr:
     name: Dispatch trusted owner PR validation
@@ -63,6 +67,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.id == github.repository_id &&
       github.event.pull_request.base.ref == 'main'
+    timeout-minutes: 120
     runs-on: ${{ fromJSON(format('{{"group":"ng-shared-main-jit","labels":["self-hosted","linux","x64","ng-shared-main-packer","ng-main-run-{0}","gha-{0}-owner-pr-dispatcher"]}}', github.run_id)) }}
     permissions:
       actions: write
@@ -154,6 +159,7 @@ jobs:
         (github.actor == 'snapetech' && inputs.pr_number == '' && inputs.pr_sha == '' && inputs.target_run_id == '' && inputs.pr_author == '' && inputs.pr_repository == '') ||
         (github.actor == 'github-actions[bot]' && inputs.pr_number != '' && inputs.pr_sha != '' && inputs.target_run_id != '' && inputs.pr_author == 'snapetech' && inputs.pr_repository == github.repository)
       )
+    timeout-minutes: 120
     runs-on: ${{ fromJSON(format('{{"group":"ng-shared-main-jit","labels":["self-hosted","linux","x64","ng-shared-main-orchestro-mesh","ng-main-run-{0}","gha-{0}-cross-repo"]}}', github.run_id)) }}
     steps:
       - name: Check out orchestro-mesh at the exact requested ref
@@ -209,6 +215,7 @@ jobs:
       inputs.action_tag == 'ci' &&
       inputs.runner_pool_tag == 'private' &&
       github.actor == 'github-actions[bot]'
+    timeout-minutes: 120
     runs-on: ${{ fromJSON(format('{{"group":"ng-shared-main-jit","labels":["self-hosted","linux","x64","ng-shared-main-orchestro-mesh","ng-main-run-{0}","gha-{0}-owner-pr-reporter"]}}', github.run_id)) }}
     permissions:
       checks: write
